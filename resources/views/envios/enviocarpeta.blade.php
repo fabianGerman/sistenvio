@@ -729,19 +729,36 @@ document.addEventListener('DOMContentLoaded', function () {
         );
 
 
+        const token = formulario
+            .querySelector('input[name="_token"]')
+            .value;
+
+        formData.set('_token', token);
+
         const respuesta = await fetch(
             formulario.action,
             {
                 method: 'POST',
 
+                credentials: 'same-origin',
+
                 headers: {
                     'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest'
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': token
                 },
 
                 body: formData
             }
         );
+
+        if (respuesta.status === 419) {
+
+            throw new Error(
+                'La sesión ha expirado o el token CSRF no es válido. ' +
+                'Verifique los archivos registrados antes de continuar.'
+            );
+        }
 
 
         if (!respuesta.ok) {

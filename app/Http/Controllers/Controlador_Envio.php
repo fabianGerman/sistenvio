@@ -9,6 +9,7 @@ use App\Models\Prestador;
 use App\Models\Afiliado;
 use App\Models\Plan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Barryvdh\DomPDF\Facade\Pdf;
 
@@ -48,6 +49,24 @@ class Controlador_Envio extends Controller
 
     public function registrar(Request $request)
     {
+
+    Log::info('INICIO DE CARGA', [
+        'usuario' => Auth::id(),
+        'driver_session' => config('session.driver'),
+        'cookie_session' => config('session.cookie'),
+        'db_usuario' => config('database.connections.mysql.username'),
+        'db_nombre' => config('database.connections.mysql.database'),
+        'cantidad_archivos' => count(
+            $request->file('documentacion', [])
+        ),
+        'memoria_mb' => round(
+            memory_get_usage(true) / 1024 / 1024,
+            2
+        )
+    ]);
+
+    // El resto de tu código...
+
         set_time_limit(30000000); // Aumentar el tiempo de ejecución a 30,000 segundos (aproximadamente 8.3 horas)
         /*
         |--------------------------------------------------------------------------
@@ -461,6 +480,15 @@ class Controlador_Envio extends Controller
         }
 
 
+        Log::info('CARGA FINALIZADA', [
+            'usuario' => Auth::id(),
+            'cantidad_archivos' => count($archivos),
+            'memoria_maxima_mb' => round(
+                memory_get_peak_usage(true) / 1024 / 1024,
+                2
+            )
+        ]);
+
         /*
         |--------------------------------------------------------------------------
         | TERMINAR
@@ -528,6 +556,7 @@ class Controlador_Envio extends Controller
         if (!empty($buscar)) {
             $query->where(function ($q) use ($buscar) {
                 $q->where('afiliados.af_nombres', 'LIKE', "%{$buscar}%")
+                ->orWhere('afiliados.af_numero', 'LIKE', "%{$buscar}%")
                 ->orWhere('prestadors.prest_matricula', 'LIKE', "%{$buscar}%")
                 ->orWhere('obra_socials.os_siglas', 'LIKE', "%{$buscar}%")
                 ->orWhere('envios.env_prestacion', 'LIKE', "%{$buscar}%");
@@ -559,7 +588,7 @@ class Controlador_Envio extends Controller
             ->appends($request->all());
 
         $obrassociales = ObraSocial::enumerar_obrassociales();
-        dump($envios);
+
         return view('envios.lista', [
             'envios' => $envios,
             'search' => $buscar,
