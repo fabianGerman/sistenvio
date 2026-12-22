@@ -130,6 +130,29 @@
                         </div>
 
 
+                        <div id="resultadoCarga" class="mt-4" style="display:none;">
+
+                            <h3 class="font-bold">Resultado de la carga</h3>
+
+                            <p id="resumenCarga"></p>
+
+                            <ul id="listaErrores"
+                                class="mt-2 text-sm text-red-600"
+                                style="max-height:250px; overflow-y:auto;">
+                            </ul>
+
+                            <button
+                                type="button"
+                                id="btnDescargarErrores"
+                                class="mt-4 px-4 py-2 bg-red-600 text-white rounded"
+                                style="display:none;"
+                            >
+                                DESCARGAR REPORTE DE ERRORES
+                            </button>
+
+                        </div>
+
+
                         {{-- BOTÓN --}}
 
                         <div class="flex items-center justify-end mt-4">
@@ -652,55 +675,92 @@ document.addEventListener('DOMContentLoaded', function () {
     const inputArchivos = document.getElementById('documentacion');
     const periodo = document.getElementById('periodo');
     const btnEnviar = document.getElementById('btnEnviar');
-
-    const informacionCarga =
-        document.getElementById('informacionCarga');
-
-    const cantidadArchivos =
-        document.getElementById('cantidadArchivos');
-
-    const estadoCarga =
-        document.getElementById('estadoCarga');
-
-    const barraProgreso =
-        document.getElementById('barraProgreso');
-
-    const porcentaje =
-        document.getElementById('porcentaje');
-
+    const informacionCarga = document.getElementById('informacionCarga');
+    const cantidadArchivos = document.getElementById('cantidadArchivos');
+    const estadoCarga = document.getElementById('estadoCarga');
+    const barraProgreso = document.getElementById('barraProgreso');
+    const porcentaje = document.getElementById('porcentaje');
 
     /*
     |--------------------------------------------------------------------------
-    | CANTIDAD DE ARCHIVOS SIMULTÁNEOS
+    | CONFIGURACIÓN
     |--------------------------------------------------------------------------
     */
 
-    const CONCURRENCIA = 4;
+    const CONCURRENCIA = 1;
 
+    let errores = [];
+    let cargando = false;
 
     /*
     |--------------------------------------------------------------------------
-    | MOSTRAR ARCHIVOS SELECCIONADOS
+    | CREAR PANEL DE RESULTADOS
+    |--------------------------------------------------------------------------
+    */
+
+    const resultadoCarga =
+        document.getElementById('resultadoCarga')
+        || document.createElement('div');
+
+    resultadoCarga.id = 'resultadoCarga';
+
+    resultadoCarga.className = 'mt-4';
+
+    resultadoCarga.style.display = 'none';
+
+    resultadoCarga.innerHTML = `
+        <h3 class="font-bold">RESULTADO DE LA CARGA</h3>
+
+        <p id="resumenCarga" class="mt-2"></p>
+
+        <ul id="listaErrores"
+            class="mt-2 text-sm text-red-600"
+            style="max-height:250px; overflow-y:auto;">
+        </ul>
+
+        <button
+            type="button"
+            id="btnDescargarErrores"
+            class="mt-4 px-4 py-2 bg-red-600 text-white rounded"
+            style="display:none;">
+            DESCARGAR REPORTE DE ERRORES
+        </button>
+    `;
+
+    if (!resultadoCarga.isConnected) {
+        formulario.appendChild(resultadoCarga);
+    }
+
+    const resumenCarga = document.getElementById('resumenCarga');
+    const listaErrores = document.getElementById('listaErrores');
+    const btnDescargarErrores =
+        document.getElementById('btnDescargarErrores');
+
+    /*
+    |--------------------------------------------------------------------------
+    | SELECCIONAR CARPETA
     |--------------------------------------------------------------------------
     */
 
     inputArchivos.addEventListener('change', function () {
 
-        const archivos = Array.from(this.files);
+        errores = [];
 
         informacionCarga.style.display = 'block';
 
         cantidadArchivos.innerText =
-            'Archivos seleccionados: ' + archivos.length;
+            'Archivos seleccionados: ' + this.files.length;
 
-        estadoCarga.innerText =
-            'Listo para comenzar.';
+        estadoCarga.innerText = 'Listo para comenzar.';
 
         barraProgreso.style.width = '0%';
 
         porcentaje.innerText = '0%';
-    });
 
+        resultadoCarga.style.display = 'none';
+
+        listaErrores.innerHTML = '';
+    });
 
     /*
     |--------------------------------------------------------------------------
@@ -708,19 +768,13 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    async function subirArchivo(archivo) {
+    async function subirArchivo(archivo, periodoCarga, token) {
 
         const formData = new FormData();
 
-        formData.append(
-            '_token',
-            '{{ csrf_token() }}'
-        );
+        formData.append('_token', token);
 
-        formData.append(
-            'periodo',
-            periodo.value
-        );
+        formData.append('periodo', periodoCarga);
 
         formData.append(
             'documentacion[]',
@@ -728,16 +782,12 @@ document.addEventListener('DOMContentLoaded', function () {
             archivo.name
         );
 
+        let respuesta;
 
-        const token = formulario
-            .querySelector('input[name="_token"]')
-            .value;
+        try {
 
-        formData.set('_token', token);
+            respuesta = await fetch(formulario.action, {
 
-        const respuesta = await fetch(
-            formulario.action,
-            {
                 method: 'POST',
 
                 credentials: 'same-origin',
@@ -749,57 +799,96 @@ document.addEventListener('DOMContentLoaded', function () {
                 },
 
                 body: formData
-            }
-        );
+            });
 
-        if (respuesta.status === 419) {
+        } catch (error) {
 
-            throw new Error(
-                'La sesión ha expirado o el token CSRF no es válido. ' +
-                'Verifique los archivos registrados antes de continuar.'
-            );
+            return {
+                ok: false,
+                motivo: 'Error de conexión. Registro no confirmado.',
+                detener: false
+            };
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | VALIDAR SESIÓN
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            respuesta.status === 419 ||
+            respuesta.status === 401 ||
+            respuesta.redirected
+        ) {
+
+            return {
+                ok: false,
+                motivo: 'Sesión vencida o redirección inesperada.',
+                detener: true
+            };
+        }
+
+        if (respuesta.status === 429) {
+
+            return {
+                ok: false,
+                motivo: 'Servidor temporalmente saturado.',
+                detener: true
+            };
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | LEER RESPUESTA DEL SERVIDOR
+        |--------------------------------------------------------------------------
+        */
+
+        const datos = await respuesta.json().catch(() => null);
 
         if (!respuesta.ok) {
 
-            let mensaje =
-                'Error al subir ' + archivo.name;
+            let mensaje = 'Error HTTP ' + respuesta.status;
 
-            try {
+            if (respuesta.status === 422 && datos) {
 
-                const error =
-                    await respuesta.json();
+                if (datos.errors) {
 
-                if (error.message) {
-                    mensaje = error.message;
-                }
+                    mensaje = Object.values(datos.errors)
+                        .flat()
+                        .join(' | ');
 
-                if (error.errors) {
+                } else if (datos.message) {
 
-                    mensaje =
-                        Object.values(error.errors)
-                            .flat()
-                            .join('\n');
-                }
-
-            } catch (e) {
-
-                const texto =
-                    await respuesta.text();
-
-                if (texto) {
-                    mensaje = texto;
+                    mensaje = datos.message;
                 }
             }
 
-            throw new Error(mensaje);
+            return {
+                ok: false,
+                motivo: mensaje,
+                detener: false
+            };
         }
 
+        if (
+            !datos ||
+            datos.success !== true ||
+            Number(datos.cantidad) !== 1
+        ) {
 
-        return await respuesta.json();
+            return {
+                ok: false,
+                motivo: 'No se pudo confirmar el registro del archivo.',
+                detener: false
+            };
+        }
+
+        return {
+            ok: true,
+            detener: false
+        };
     }
-
 
     /*
     |--------------------------------------------------------------------------
@@ -807,215 +896,269 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    formulario.addEventListener(
-        'submit',
-        async function (event) {
+    formulario.addEventListener('submit', async function (event) {
 
-            event.preventDefault();
+        event.preventDefault();
 
-            const archivos =
-                Array.from(inputArchivos.files);
-
-
-            if (archivos.length === 0) {
-
-                alert(
-                    'Debe seleccionar una carpeta.'
-                );
-
-                return;
-            }
-
-
-            if (periodo.value.trim() === '') {
-
-                alert(
-                    'Debe ingresar el periodo.'
-                );
-
-                return;
-            }
-
-
-            btnEnviar.disabled = true;
-
-            informacionCarga.style.display =
-                'block';
-
-
-            let indice = 0;
-
-            let procesados = 0;
-
-            let errores = [];
-
-
-            /*
-            |--------------------------------------------------------------------------
-            | ACTUALIZAR PROGRESO
-            |--------------------------------------------------------------------------
-            */
-
-            function actualizarProgreso() {
-
-                const progreso =
-                    Math.round(
-                        (procesados / archivos.length)
-                        * 100
-                    );
-
-                barraProgreso.style.width =
-                    progreso + '%';
-
-                porcentaje.innerText =
-                    progreso + '%';
-
-                estadoCarga.innerText =
-                    'Procesados ' +
-                    procesados +
-                    ' de ' +
-                    archivos.length +
-                    ' archivos.';
-            }
-
-
-            /*
-            |--------------------------------------------------------------------------
-            | WORKER
-            |--------------------------------------------------------------------------
-            |
-            | Cada worker toma un archivo,
-            | lo sube y luego toma el siguiente.
-            |
-            */
-
-            async function worker() {
-
-                while (true) {
-
-                    const posicion = indice++;
-
-                    if (posicion >= archivos.length) {
-                        return;
-                    }
-
-                    const archivo =
-                        archivos[posicion];
-
-
-                    try {
-
-                        await subirArchivo(archivo);
-
-                    } catch (error) {
-
-                        console.error(
-                            archivo.name,
-                            error
-                        );
-
-                        errores.push(
-                            archivo.name +
-                            ': ' +
-                            error.message
-                        );
-
-                    } finally {
-
-                        procesados++;
-
-                        actualizarProgreso();
-                    }
-                }
-            }
-
-
-            try {
-
-                /*
-                |--------------------------------------------------------------------------
-                | CREAR 3 WORKERS
-                |--------------------------------------------------------------------------
-                */
-
-                const workers = [];
-
-                for (
-                    let i = 0;
-                    i < CONCURRENCIA;
-                    i++
-                ) {
-
-                    workers.push(
-                        worker()
-                    );
-                }
-
-
-                /*
-                |--------------------------------------------------------------------------
-                | ESPERAR QUE TERMINEN TODOS
-                |--------------------------------------------------------------------------
-                */
-
-                await Promise.all(workers);
-
-
-                /*
-                |--------------------------------------------------------------------------
-                | RESULTADO
-                |--------------------------------------------------------------------------
-                */
-
-                if (errores.length > 0) {
-
-                    estadoCarga.innerText =
-                        'Carga finalizada con algunos errores.';
-
-                    alert(
-                        'La carga terminó, pero hubo errores:\n\n' +
-                        errores.join('\n')
-                    );
-
-                } else {
-
-                    barraProgreso.style.width =
-                        '100%';
-
-                    porcentaje.innerText =
-                        '100%';
-
-                    estadoCarga.innerText =
-                        'Todos los archivos fueron cargados correctamente.';
-
-                    alert(
-                        'Todos los archivos fueron procesados correctamente.'
-                    );
-                }
-
-
-                window.location.reload();
-
-
-            } catch (error) {
-
-                console.error(error);
-
-                estadoCarga.innerText =
-                    'Error durante la carga.';
-
-                alert(
-                    'Error:\n' +
-                    error.message
-                );
-
-            } finally {
-
-                btnEnviar.disabled = false;
-            }
-
+        if (cargando) {
+            return;
         }
-    );
+
+        const archivos = Array.from(inputArchivos.files);
+
+        if (archivos.length === 0) {
+
+            estadoCarga.innerText = 'Debe seleccionar una carpeta.';
+
+            return;
+        }
+
+        if (periodo.value.trim() === '') {
+
+            estadoCarga.innerText = 'Debe ingresar el periodo.';
+
+            return;
+        }
+
+        const token = formulario
+            .querySelector('input[name="_token"]').value;
+
+        const periodoCarga = periodo.value;
+
+        errores = [];
+
+        let indice = 0;
+        let procesados = 0;
+        let exitosos = 0;
+        let detener = false;
+
+        cargando = true;
+
+        btnEnviar.disabled = true;
+        inputArchivos.disabled = true;
+        periodo.disabled = true;
+
+        resultadoCarga.style.display = 'none';
+        listaErrores.innerHTML = '';
+
+        informacionCarga.style.display = 'block';
+
+        /*
+        |--------------------------------------------------------------------------
+        | REGISTRAR ARCHIVO CON ERROR
+        |--------------------------------------------------------------------------
+        */
+
+        function registrarError(archivo, motivo) {
+
+            errores.push({
+
+                archivo: archivo.name,
+
+                ruta: archivo.webkitRelativePath || archivo.name,
+
+                motivo: motivo
+
+            });
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | ACTUALIZAR PROGRESO
+        |--------------------------------------------------------------------------
+        */
+
+        function actualizarProgreso() {
+
+            const progreso = Math.round(
+                (procesados / archivos.length) * 100
+            );
+
+            barraProgreso.style.width = progreso + '%';
+
+            porcentaje.innerText = progreso + '%';
+
+            estadoCarga.innerText =
+                'Procesados: ' + procesados +
+                ' de ' + archivos.length +
+                ' | Exitosos: ' + exitosos +
+                ' | Errores: ' + errores.length;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | WORKER DE CARGA
+        |--------------------------------------------------------------------------
+        */
+
+        async function worker() {
+
+            while (!detener && indice < archivos.length) {
+
+                const posicion = indice++;
+
+                const archivo = archivos[posicion];
+
+                try {
+
+                    const resultado = await subirArchivo(
+                        archivo,
+                        periodoCarga,
+                        token
+                    );
+
+                    if (resultado.ok) {
+
+                        exitosos++;
+
+                    } else {
+
+                        registrarError(archivo, resultado.motivo);
+
+                        if (resultado.detener) {
+                            detener = true;
+                        }
+                    }
+
+                } catch (error) {
+
+                    registrarError(
+                        archivo,
+                        'Error inesperado. Registro no confirmado.'
+                    );
+
+                } finally {
+
+                    procesados++;
+
+                    actualizarProgreso();
+                }
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | INICIAR CARGA
+        |--------------------------------------------------------------------------
+        */
+
+        try {
+
+            const workers = [];
+
+            for (let i = 0; i < CONCURRENCIA; i++) {
+
+                workers.push(worker());
+            }
+
+            await Promise.all(workers);
+
+            /*
+            |--------------------------------------------------------------------------
+            | REGISTRAR ARCHIVOS NO INTENTADOS
+            |--------------------------------------------------------------------------
+            */
+
+            while (indice < archivos.length) {
+
+                registrarError(
+                    archivos[indice++],
+                    'No intentado: carga interrumpida.'
+                );
+            }
+
+        } finally {
+
+            /*
+            |--------------------------------------------------------------------------
+            | MOSTRAR RESULTADO FINAL
+            |--------------------------------------------------------------------------
+            */
+
+            resultadoCarga.style.display = 'block';
+
+            resumenCarga.innerText =
+                'Total: ' + archivos.length +
+                ' | Exitosos: ' + exitosos +
+                ' | Pendientes o con errores: ' + errores.length;
+
+            estadoCarga.innerText = errores.length === 0
+                ? 'Todos los archivos fueron cargados correctamente.'
+                : 'Carga finalizada. Revise el reporte.';
+
+            listaErrores.innerHTML = '';
+
+            errores.forEach(function (error) {
+
+                const elemento = document.createElement('li');
+
+                elemento.textContent =
+                    error.archivo + ' - ' + error.motivo;
+
+                listaErrores.appendChild(elemento);
+            });
+
+            btnDescargarErrores.style.display =
+                errores.length > 0 ? 'inline-block' : 'none';
+
+            cargando = false;
+
+            btnEnviar.disabled = false;
+            inputArchivos.disabled = false;
+            periodo.disabled = false;
+        }
+    });
+
+    /*
+    |--------------------------------------------------------------------------
+    | DESCARGAR REPORTE DE ERRORES
+    |--------------------------------------------------------------------------
+    */
+
+    btnDescargarErrores.addEventListener('click', function () {
+
+        let contenido = 'REPORTE DE ARCHIVOS CON ERRORES\n';
+
+        contenido +=
+            'Fecha: ' + new Date().toLocaleString() + '\n';
+
+        contenido +=
+            'Cantidad: ' + errores.length + '\n\n';
+
+        errores.forEach(function (error, indice) {
+
+            contenido += 'ARCHIVO N° ' + (indice + 1) + '\n';
+
+            contenido += 'Nombre: ' + error.archivo + '\n';
+
+            contenido += 'Ruta: ' + error.ruta + '\n';
+
+            contenido += 'Motivo: ' + error.motivo + '\n';
+
+            contenido += '-------------------------------------\n\n';
+        });
+
+        const blob = new Blob(
+            [contenido],
+            { type: 'text/plain;charset=utf-8' }
+        );
+
+        const url = URL.createObjectURL(blob);
+
+        const enlace = document.createElement('a');
+
+        enlace.href = url;
+
+        enlace.download = 'archivos_con_errores.txt';
+
+        document.body.appendChild(enlace);
+
+        enlace.click();
+
+        enlace.remove();
+
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
 
 });
 </script>

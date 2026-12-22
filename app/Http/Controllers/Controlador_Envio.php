@@ -495,6 +495,7 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
+
         return $this->listar();
     }
 
@@ -841,76 +842,50 @@ class Controlador_Envio extends Controller
 
     public function desglosarNombreArchivo($nombreArchivo)
     {
-        /*
-        |--------------------------------------------------------------------------
-        | QUITAR EXTENSIÓN
-        |--------------------------------------------------------------------------
-        */
-
-        $nombreArchivo = pathinfo(
-            $nombreArchivo,
-            PATHINFO_FILENAME
+        // Quitar extensión
+        $nombreArchivo = preg_replace(
+            '/\.(pdf|zip|rar)$/i',
+            '',
+            $nombreArchivo
         );
 
+        // Separar por guiones
+        $partes = array_map('trim', explode('-', $nombreArchivo));
 
-        /*
-        |--------------------------------------------------------------------------
-        | SEPARAR POR GUIONES
-        |--------------------------------------------------------------------------
-        */
-
-        $partes = explode('-', $nombreArchivo);
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | VALIDACIÓN BÁSICA
-        |--------------------------------------------------------------------------
-        */
-
-        if (count($partes) < 13) {
+        // Validar cantidad mínima de partes
+        if (count($partes) < 12) {
             return null;
         }
-
 
         /*
         |--------------------------------------------------------------------------
         | OBRA SOCIAL
         |--------------------------------------------------------------------------
-        |
-        | Ejemplo:
-        | 133(OSECAC)
-        |
         */
 
-        if (!preg_match(
-            '/^(\d+)\(([^)]+)\)$/',
-            trim($partes[0]),
-            $resultadoOS
-        )) {
+        if (!preg_match('/^(\d+)\(([^)]+)\)$/', $partes[0], $resultadoOS)) {
             return null;
         }
 
         $codigoObrasocial = $resultadoOS[1];
-
         $obrasocial = $resultadoOS[2];
-
 
         /*
         |--------------------------------------------------------------------------
-        | PLAN
+        | DETECTAR SI EXISTE PLAN
         |--------------------------------------------------------------------------
-        |
-        | PLAN_UNICO -> PLAN UNICO
-        |
         */
 
-        $plan = str_replace(
-            '_',
-            ' ',
-            trim($partes[1])
-        );
+        $indice = 1;
+        $plan = null;
 
+        if (isset($partes[$indice]) &&
+            !ctype_digit($partes[$indice])) {
+
+            $plan = str_replace('_', ' ', $partes[$indice]);
+
+            $indice++;
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -918,54 +893,47 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $numeroprestacion = trim(
-            $partes[2]
-        );
+        if (!isset($partes[$indice]) ||
+            !ctype_digit($partes[$indice])) {
 
+            return null;
+        }
+
+        $numeroprestacion = $partes[$indice];
+
+        $indice++;
 
         /*
         |--------------------------------------------------------------------------
         | PRÁCTICAS
         |--------------------------------------------------------------------------
-        |
-        | Puede haber una o varias:
-        |
-        | 34.02.09
-        | 34.02.10
-        | 34.09.10
-        |
         */
-
-        $indice = 3;
 
         $practicas = [];
 
         while (
             isset($partes[$indice]) &&
-            preg_match(
-                '/^\d+(?:\.\d+){2}$/',
-                trim($partes[$indice])
-            )
+            preg_match('/^\d{2}\.\d{2}\.\d{2}$/', $partes[$indice])
         ) {
 
-            $practicas[] = trim(
-                $partes[$indice]
-            );
+            $practicas[] = $partes[$indice];
 
             $indice++;
         }
 
-
-        /*
-        |--------------------------------------------------------------------------
-        | VALIDAR QUE HAYA AL MENOS UNA PRÁCTICA
-        |--------------------------------------------------------------------------
-        */
-
-        if (count($practicas) == 0) {
+        if (empty($practicas)) {
             return null;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | VALIDAR DATOS RESTANTES
+        |--------------------------------------------------------------------------
+        */
+
+        if ((count($partes) - $indice) !== 9) {
+            return null;
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -973,16 +941,7 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
-        if (!isset($partes[$indice])) {
-            return null;
-        }
-
-        $diagnostico = trim(
-            $partes[$indice]
-        );
-
-        $indice++;
-
+        $diagnostico = $partes[$indice++];
 
         /*
         |--------------------------------------------------------------------------
@@ -990,38 +949,11 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
-        if (!isset($partes[$indice])) {
+        $nombre = str_replace('_', ' ', $partes[$indice++]);
+
+        if (empty($nombre) || empty($diagnostico)) {
             return null;
         }
-
-        $nombre = str_replace(
-            '_',
-            ' ',
-            trim($partes[$indice])
-        );
-
-        $indice++;
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | DATOS RESTANTES
-        |--------------------------------------------------------------------------
-        |
-        | nro afiliado parte 1
-        | nro afiliado parte 2
-        | autorización
-        | matrícula
-        | día
-        | mes
-        | año
-        |
-        */
-
-        if ((count($partes) - $indice) < 7) {
-            return null;
-        }
-
 
         /*
         |--------------------------------------------------------------------------
@@ -1030,12 +962,9 @@ class Controlador_Envio extends Controller
         */
 
         $nroafiliado =
-            trim($partes[$indice]) .
-            '-' .
-            trim($partes[$indice + 1]);
+            $partes[$indice] . '-' . $partes[$indice + 1];
 
         $indice += 2;
-
 
         /*
         |--------------------------------------------------------------------------
@@ -1043,11 +972,7 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $numeroautorizacion =
-            trim($partes[$indice]);
-
-        $indice++;
-
+        $numeroautorizacion = $partes[$indice++];
 
         /*
         |--------------------------------------------------------------------------
@@ -1055,11 +980,7 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $matricula =
-            trim($partes[$indice]);
-
-        $indice++;
-
+        $matricula = $partes[$indice++];
 
         /*
         |--------------------------------------------------------------------------
@@ -1067,17 +988,22 @@ class Controlador_Envio extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $dia = trim($partes[$indice]);
+        $dia = $partes[$indice++];
+        $mes = $partes[$indice++];
+        $anio = $partes[$indice];
 
-        $mes = trim($partes[$indice + 1]);
+        // Validar fecha
+        if (
+            !ctype_digit($dia) ||
+            !ctype_digit($mes) ||
+            !ctype_digit($anio) ||
+            strlen($anio) !== 4 ||
+            !checkdate((int)$mes, (int)$dia, (int)$anio)
+        ) {
+            return null;
+        }
 
-        $anio = trim($partes[$indice + 2]);
-
-        $fechapractica =
-            $dia . '-' .
-            $mes . '-' .
-            $anio;
-
+        $fechapractica = $dia . '-' . $mes . '-' . $anio;
 
         /*
         |--------------------------------------------------------------------------
@@ -1086,42 +1012,18 @@ class Controlador_Envio extends Controller
         */
 
         return [
-
-            'codigo_obrasocial' =>
-                $codigoObrasocial,
-
-            'obrasocial' =>
-                $obrasocial,
-
-            'plan' =>
-                $plan,
-
-            'numeroprestacion' =>
-                $numeroprestacion,
-
-            'practicas' =>
-                $practicas,
-
-            'practica' =>
-                implode(' / ', $practicas),
-
-            'diagnostico' =>
-                $diagnostico,
-
-            'nombre' =>
-                $nombre,
-
-            'nroafiliado' =>
-                $nroafiliado,
-
-            'numeroautorizacion' =>
-                $numeroautorizacion,
-
-            'matricula' =>
-                $matricula,
-
-            'fechapractica' =>
-                $fechapractica
+            'codigo_obrasocial' => $codigoObrasocial,
+            'obrasocial' => $obrasocial,
+            'plan' => $plan,
+            'numeroprestacion' => $numeroprestacion,
+            'practicas' => $practicas,
+            'practica' => implode(' / ', $practicas),
+            'diagnostico' => $diagnostico,
+            'nombre' => $nombre,
+            'nroafiliado' => $nroafiliado,
+            'numeroautorizacion' => $numeroautorizacion,
+            'matricula' => $matricula,
+            'fechapractica' => $fechapractica
         ];
     }
 }
