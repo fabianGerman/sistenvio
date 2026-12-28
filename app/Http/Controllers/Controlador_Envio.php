@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use App\Models\Envio;
 use App\Models\ObraSocial;
 use App\Models\Prestador;
@@ -50,24 +51,6 @@ class Controlador_Envio extends Controller
     public function registrar(Request $request)
     {
 
-    Log::info('INICIO DE CARGA', [
-        'usuario' => Auth::id(),
-        'driver_session' => config('session.driver'),
-        'cookie_session' => config('session.cookie'),
-        'db_usuario' => config('database.connections.mysql.username'),
-        'db_nombre' => config('database.connections.mysql.database'),
-        'cantidad_archivos' => count(
-            $request->file('documentacion', [])
-        ),
-        'memoria_mb' => round(
-            memory_get_usage(true) / 1024 / 1024,
-            2
-        )
-    ]);
-
-    // El resto de tu código...
-
-        set_time_limit(30000000); // Aumentar el tiempo de ejecución a 30,000 segundos (aproximadamente 8.3 horas)
         /*
         |--------------------------------------------------------------------------
         | VALIDAR
@@ -83,6 +66,14 @@ class Controlador_Envio extends Controller
         $periodo = $request->input('periodo');
 
         $archivos = $request->file('documentacion');
+
+        $registrados = 0;
+
+        Log::info('INICIO DE CARGA', [
+            'usuario' => Auth::id(),
+            'cantidad_archivos' => count($archivos),
+            'memoria_mb' => round(memory_get_usage(true) / 1024 / 1024, 2)
+        ]);
 
         /*
         |--------------------------------------------------------------------------
@@ -110,67 +101,16 @@ class Controlador_Envio extends Controller
 
             if ($auxiliar === null) {
 
-                return back()
-                    ->withErrors([
-                        'documentacion' =>
-                            'El archivo "' .
-                            $archivo->getClientOriginalName() .
-                            '" no tiene el formato correcto.'
-                    ])
-                    ->withInput();
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | OBTENER RUTA ORIGINAL
-            |--------------------------------------------------------------------------
-            |
-            | Ejemplo:
-            |
-            | OSECAC/PLAN UNICO/archivo.pdf
-            |
-            */
-
-            if (method_exists($archivo, 'getClientOriginalPath')) {
-
-                $rutaOriginal = $archivo->getClientOriginalPath();
-
-            } else {
-
-                $rutaOriginal = $archivo->getClientOriginalName();
-            }
-
-            // Normalizar separadores
-            $rutaOriginal = str_replace('\\', '/', $rutaOriginal);
-
-            $partesRuta = explode('/', $rutaOriginal);
-
-            // Sacamos el nombre del archivo
-            array_pop($partesRuta);
-
-            /*
-            |--------------------------------------------------------------------------
-            | OBTENER PLAN DESDE LA CARPETA
-            |--------------------------------------------------------------------------
-            |
-            | OSECAC/PLAN UNICO/archivo.pdf
-            |
-            | La carpeta inmediatamente anterior al archivo será:
-            |
-            | PLAN UNICO
-            |
-            */
-
-            $planNombre = null;
-
-            if (count($partesRuta) > 0) {
-                $planNombre = end($partesRuta);
+                throw ValidationException::withMessages([
+                    'documentacion' => 'El archivo "' .
+                        $archivo->getClientOriginalName() .
+                        '" no tiene el formato correcto.'
+                ]);
             }
 
             $archivosProcesar[] = [
                 'archivo' => $archivo,
-                'datos' => $auxiliar,
-                'plan' => $planNombre
+                'datos' => $auxiliar
             ];
         }
 
@@ -424,6 +364,10 @@ class Controlador_Envio extends Controller
                 'public'
             );
 
+            if (!is_string($archivo_path) || $archivo_path === '') {
+                throw new \RuntimeException('No se pudo guardar el documento.');
+            }
+
 
             /*
             |--------------------------------------------------------------------------
@@ -465,7 +409,9 @@ class Controlador_Envio extends Controller
             $envio_agregar->env_usuario =
                 Auth::id();
 
-            $envio_agregar->save();
+            if (!$envio_agregar->save()) {
+                throw new \RuntimeException('No se pudo registrar el envío.');
+            }
 
 
             /*
@@ -474,15 +420,17 @@ class Controlador_Envio extends Controller
             |--------------------------------------------------------------------------
             */
 
-            $this->generarPDF(
-                $envio_agregar->id
-            );
+            // Conserva el comprobante sin construir una respuesta PDF
+            // que no se va a utilizar durante la carga.
+            $this->generarPDF($envio_agregar->id, false);
+
+            $registrados++;
         }
 
 
         Log::info('CARGA FINALIZADA', [
             'usuario' => Auth::id(),
-            'cantidad_archivos' => count($archivos),
+            'cantidad_archivos' => $registrados,
             'memoria_maxima_mb' => round(
                 memory_get_peak_usage(true) / 1024 / 1024,
                 2
@@ -496,6 +444,16 @@ class Controlador_Envio extends Controller
         */
 
 
+        // El formulario de carpeta usa fetch() con Accept: application/json.
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'cantidad' => $registrados,
+                'mensaje' => 'Archivos procesados correctamente.'
+            ], 200);
+        }
+
+        // Mantener la respuesta tradicional para otros formularios.
         return $this->listar();
     }
 
@@ -599,7 +557,7 @@ class Controlador_Envio extends Controller
         ]);
     }
 
-    public function generarPDF($id)
+    public function generarPDF($id, $mostrar = true)
     {
 
         /*
@@ -622,6 +580,9 @@ class Controlador_Envio extends Controller
         $envioModel = Envio::find($id);
 
         if (!$envioModel) {
+            if (!$mostrar) {
+                throw new \RuntimeException('No se encontró el envío para generar el comprobante.');
+            }
 
             return response()->json([
                 'error' => 'Envio no encontrado'
@@ -698,7 +659,9 @@ class Controlador_Envio extends Controller
 
         $envioModel->env_comprobante = $pdfUrl;
 
-        $envioModel->save();
+        if (!$envioModel->save()) {
+            throw new \RuntimeException('No se pudo guardar la referencia del comprobante.');
+        }
 
         /*
     |--------------------------------------------------------------------------
@@ -706,7 +669,11 @@ class Controlador_Envio extends Controller
     |--------------------------------------------------------------------------
     */
 
-    return $pdf->stream($pdfFileName);
+        if (!$mostrar) {
+            return $pdfUrl;
+        }
+
+        return $pdf->stream($pdfFileName);
 
     //return redirect()
     //    ->route('envio.lista')
