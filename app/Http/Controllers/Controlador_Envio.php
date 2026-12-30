@@ -817,7 +817,20 @@ class Controlador_Envio extends Controller
         );
 
         // Separar por guiones
-        $partes = array_map('trim', explode('-', $nombreArchivo));
+        // Extraer la obra social sin separar los guiones internos
+        if (!preg_match(
+            '/^(\d+\([^()]+\))-(.+)$/u',
+            trim($nombreArchivo),
+            $coincidencias
+        )) {
+            return null;
+        }
+
+        // Separar los campos restantes
+        $partes = array_merge(
+            [$coincidencias[1]],
+            array_map('trim', explode('-', $coincidencias[2]))
+        );
 
         // Validar cantidad mínima de partes
         if (count($partes) < 12) {
@@ -880,9 +893,11 @@ class Controlador_Envio extends Controller
 
         while (
             isset($partes[$indice]) &&
-            preg_match('/^\d{2}\.\d{2}\.\d{2}$/', $partes[$indice])
+            preg_match(
+                '/^\d{2}\.\d{2}\.\d{2}(?:X[1-9]\d*)?$/i',
+                $partes[$indice]
+            )
         ) {
-
             $practicas[] = $partes[$indice];
 
             $indice++;
